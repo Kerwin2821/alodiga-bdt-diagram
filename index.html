@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arquitectura ALODIGA / BDT – Flujo de Transacciones</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --alodiga-bg: #dbeafe;
+    --alodiga-border: #3b82f6;
+    --bdt-bg: #fef9c3;
+    --bdt-border: #ca8a04;
+    --inner-bg: #e0f2fe;
+    --inner-bg2: #fde68a;
+    --node-bg: #fff;
+    --gateway-bg: #bfdbfe;
+    --core-bg: #7dd3fc;
+    --switch-bg: #fde68a;
+    --legacy-bg: #f1f5f9;
+    --as400-bg: #1e1e1e;
+    --text: #1e293b;
+    --text-light: #64748b;
+    --conn-color: #6366f1;
+    --flow-a: #3b82f6;
+    --flow-b: #f59e0b;
+    --flow-c: #10b981;
+    --glow: rgba(99,102,241,0.5);
+  }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: #0f172a;
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+
+  h1 {
+    color: #f1f5f9;
+    font-size: 1.4rem;
+    font-weight: 700;
+    margin-bottom: 6px;
+    letter-spacing: .02em;
+    text-align: center;
+  }
+  .subtitle { color: #94a3b8; font-size: .85rem; margin-bottom: 18px; text-align: center; }
+
+  /* Legend */
+  .legend {
+    display: flex; gap: 20px; flex-wrap: wrap; justify-content: center;
+    margin-bottom: 18px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; color: #cbd5e1; font-size: .78rem; }
+  .legend-dot { width: 12px; height: 4px; border-radius: 2px; }
+
+  /* Controls */
+  .controls {
+    display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; justify-content: center;
+  }
+  button {
+    padding: 7px 18px; border-radius: 8px; border: 1px solid #334155;
+    background: #1e293b; color: #e2e8f0; cursor: pointer; font-size: .82rem;
+    font-family: inherit; transition: all .2s;
+  }
+  button:hover { background: #334155; border-color: #6366f1; color: #fff; }
+  button.active { background: #6366f1; border-color: #6366f1; color: #fff; }
+
+  /* Canvas wrapper */
+  .canvas-wrapper {
+    background: #fff;
+    border-radius: 16px;
+    padding: 28px 24px;
+    box-shadow: 0 25px 60px rgba(0,0,0,.5);
+    width: 100%;
+    max-width: 1100px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  svg#diagram {
+    width: 100%;
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  /* Tooltip */
+  #tooltip {
+    position: fixed;
+    background: #1e293b;
+    color: #f1f5f9;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: .78rem;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .15s;
+    z-index: 100;
+    max-width: 260px;
+    border: 1px solid #334155;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+
+<h1>🏦 Arquitectura ALODIGA / BDT</h1>
+<p class="subtitle">Flujo de transacciones en tiempo real</p>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#3b82f6"></div> Flujo Digital (ALODIGA)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div> Flujo Bancario (BDT)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#10b981"></div> Sincronización / Customer</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div> Contable / Legacy</div>
+</div>
+
+<div class="controls">
+  <button id="btn-all" class="active" onclick="setFlow('all')">Todos los Flujos</button>
+  <button id="btn-digital" onclick="setFlow('digital')">Flujo Digital</button>
+  <button id="btn-banking" onclick="setFlow('banking')">Flujo Bancario</button>
+  <button id="btn-customer" onclick="setFlow('customer')">Customer Sync</button>
+  <button id="btn-legacy" onclick="setFlow('legacy')">Contable/Legacy</button>
+  <button id="btn-pause" onclick="togglePause()">⏸ Pausar</button>
+</div>
+
+<div class="canvas-wrapper">
+  <svg id="diagram" viewBox="0 0 1060 680" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <!-- Gradients -->
+      <linearGradient id="gAlodiga" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#dbeafe"/>
+        <stop offset="100%" stop-color="#bfdbfe"/>
+      </linearGradient>
+      <linearGradient id="gBDT" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#fef9c3"/>
+        <stop offset="100%" stop-color="#fde68a"/>
+      </linearGradient>
+      <linearGradient id="gGateway" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#93c5fd"/>
+        <stop offset="100%" stop-color="#3b82f6"/>
+      </linearGradient>
+      <linearGradient id="gCore" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#38bdf8"/>
+        <stop offset="100%" stop-color="#0369a1"/>
+      </linearGradient>
+      <linearGradient id="gAS400" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#1e1e1e"/>
+        <stop offset="100%" stop-color="#2d2d2d"/>
+      </linearGradient>
+
+      <!-- Markers (arrowheads) -->
+      <marker id="arrow-blue" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#3b82f6"/>
+      </marker>
+      <marker id="arrow-amber" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#f59e0b"/>
+      </marker>
+      <marker id="arrow-green" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#10b981"/>
+      </marker>
+      <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#ef4444"/>
+      </marker>
+
+      <!-- Filters -->
+      <filter id="glow-blue" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="3" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+        <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(0,0,0,0.15)"/>
+      </filter>
+      <filter id="node-glow">
+        <feGaussianBlur stdDeviation="4" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- BACKGROUND PANELS -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+
+    <!-- ALODIGA panel -->
+    <rect x="10" y="10" width="500" height="660" rx="14" fill="url(#gAlodiga)" stroke="#3b82f6" stroke-width="2" opacity=".9"/>
+    <text x="255" y="35" text-anchor="middle" font-size="15" font-weight="700" fill="#1e40af" font-family="Inter">ALODIGA</text>
+
+    <!-- BDT panel -->
+    <rect x="530" y="10" width="520" height="660" rx="14" fill="url(#gBDT)" stroke="#ca8a04" stroke-width="2" opacity=".9"/>
+    <text x="790" y="35" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e" font-family="Inter">BDT</text>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- ALODIGA – CHANNEL NODES (top row) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <g class="node channel" data-tip="Canal Digital: Portal de Negocios Alodiga">
+      <rect id="n-portal" x="18" y="44" width="105" height="36" rx="7" fill="#fff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="70" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1e40af">Portal de Negocios</text>
+      <text x="70" y="72" text-anchor="middle" font-size="8" fill="#3b82f6">Alodiga</text>
+    </g>
+    <g class="node channel" data-tip="Canal Digital: Post Digital">
+      <rect id="n-post" x="134" y="44" width="80" height="36" rx="7" fill="#fff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="174" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1e40af">Post Digital</text>
+      <text x="174" y="72" text-anchor="middle" font-size="8" fill="#3b82f6"> </text>
+    </g>
+    <g class="node channel" data-tip="Canal Digital: POS Digital App Teléfono">
+      <rect id="n-pos-app" x="226" y="44" width="110" height="36" rx="7" fill="#fff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="281" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1e40af">POS Digital</text>
+      <text x="281" y="72" text-anchor="middle" font-size="8" fill="#3b82f6">App Teléfono</text>
+    </g>
+    <g class="node channel" data-tip="Canal Digital: Wallet Digital">
+      <rect id="n-wallet" x="348" y="44" width="90" height="36" rx="7" fill="#fff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="393" y="62" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1e40af">Wallet Digital</text>
+    </g>
+
+    <!-- BDT – CHANNEL NODES (top row) -->
+    <g class="node channel-bdt" data-tip="Canal BDT: Otras Aplicaciones / Canales Internos">
+      <rect id="n-otras" x="538" y="44" width="108" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="592" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Otras Aplicaciones</text>
+      <text x="592" y="72" text-anchor="middle" font-size="8" fill="#b45309">Canales Internos</text>
+    </g>
+    <g class="node channel-bdt" data-tip="Canal BDT: POS Físicos Comercios">
+      <rect id="n-pos-bdt" x="658" y="44" width="90" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="703" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">POS Físicos</text>
+      <text x="703" y="72" text-anchor="middle" font-size="8" fill="#b45309">Comercios</text>
+    </g>
+    <g class="node channel-bdt" data-tip="Canal BDT: Banca en Línea BDT Actual">
+      <rect id="n-banca" x="760" y="44" width="100" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="810" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Banca en Línea</text>
+      <text x="810" y="72" text-anchor="middle" font-size="8" fill="#b45309">BDT Actual</text>
+    </g>
+    <g class="node channel-bdt" data-tip="Canal BDT: App Móvil BDT Actual">
+      <rect id="n-app-movil" x="872" y="44" width="100" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="922" y="58" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">App Móvil BDT</text>
+      <text x="922" y="72" text-anchor="middle" font-size="8" fill="#b45309">Actual</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- ALODIGA – MIDDLEWARE / ESB -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- Ecosistema box -->
+    <rect x="18" y="88" width="492" height="195" rx="10" fill="#bfdbfe" fill-opacity=".5" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="5,3"/>
+    <text x="26" y="102" font-size="8" fill="#1e40af">Ecosistema Nuevo · Middleware Digital</text>
+
+    <!-- API Gateway / ESB -->
+    <g class="node gateway" data-tip="API Gateway / ESB: Orquestación, Seguridad y Transformación de mensajes">
+      <rect id="n-gateway" x="80" y="108" width="350" height="50" rx="10" fill="url(#gGateway)" stroke="#2563eb" stroke-width="2" filter="url(#shadow)"/>
+      <text x="255" y="130" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">API Gateway / ESB</text>
+      <text x="255" y="147" text-anchor="middle" font-size="9" fill="#dbeafe">Orquestación · Seguridad · Transformación</text>
+    </g>
+
+    <!-- Plataforma Digital Interna -->
+    <rect x="28" y="168" width="482" height="108" rx="8" fill="#93c5fd" fill-opacity=".25" stroke="#60a5fa" stroke-width="1" stroke-dasharray="4,3"/>
+    <text x="36" y="181" font-size="7.5" fill="#1d4ed8">Plataforma Digital Interna</text>
+
+    <!-- CMS/Cards -->
+    <g class="node inner" data-tip="CMS / Cards: Gestión de tarjetas y medios de pago">
+      <rect id="n-cms" x="36" y="186" width="80" height="34" rx="7" fill="#fff" stroke="#60a5fa" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="76" y="200" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1d4ed8">CMS / Cards</text>
+      <text x="76" y="214" text-anchor="middle" font-size="7.5" fill="#3b82f6"> </text>
+    </g>
+
+    <!-- Open Ecosystem -->
+    <g class="node inner" data-tip="Open Ecosystem: +1600 APIs para integración con terceros y fintechs">
+      <rect id="n-openeco" x="150" y="186" width="130" height="34" rx="7" fill="#fff" stroke="#60a5fa" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="215" y="200" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1d4ed8">Open Ecosystem</text>
+      <text x="215" y="214" text-anchor="middle" font-size="7.5" fill="#3b82f6">1600+ APIs</text>
+    </g>
+
+    <!-- AML/KYC -->
+    <g class="node inner" data-tip="Cumplimiento AML / KYC: Control regulatorio contra lavado de dinero">
+      <rect id="n-aml" x="400" y="186" width="100" height="34" rx="7" fill="#fff" stroke="#60a5fa" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="450" y="200" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1d4ed8">Cumplimiento</text>
+      <text x="450" y="214" text-anchor="middle" font-size="7.5" fill="#3b82f6">AML / KYC</text>
+    </g>
+
+    <!-- Core Bancario Digital -->
+    <g class="node core" data-tip="Nuevo Core Bancario Digital: Núcleo central de procesamiento bancario de ALODIGA">
+      <rect id="n-core" x="36" y="228" width="464" height="40" rx="9" fill="url(#gCore)" stroke="#0369a1" stroke-width="2" filter="url(#shadow)"/>
+      <text x="268" y="253" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">Nuevo Core Bancario Digital</text>
+    </g>
+
+    <!-- Sub-Ledger & Customer Master -->
+    <g class="node subledger" data-tip="Sub-Ledger Contable: Registro contable auxiliar de todas las transacciones">
+      <rect id="n-subledger" x="36" y="278" width="140" height="34" rx="7" fill="#fff" stroke="#60a5fa" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="106" y="299" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1d4ed8">Sub-Ledger Contable</text>
+    </g>
+    <g class="node custmaster" data-tip="Customer Master Moderno: Repositorio central de datos del cliente">
+      <rect id="n-custmaster" x="324" y="278" width="175" height="34" rx="7" fill="#fff" stroke="#60a5fa" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="411" y="299" text-anchor="middle" font-size="8.5" font-weight="600" fill="#1d4ed8">Customer Master Moderno</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- ALODIGA – COEXISTENCIA CONTABLE -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <rect x="100" y="380" width="240" height="130" rx="8" fill="#fef9c3" fill-opacity=".7" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="5,3"/>
+    <text x="108" y="394" font-size="7.5" fill="#b45309">Coexistencia Contable</text>
+
+    <g class="node coex" data-tip="Batch Settlement / Asiento Resumido: Liquidación por lotes al cierre del día">
+      <rect id="n-batch" x="115" y="400" width="120" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="175" y="415" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Batch Settlement</text>
+      <text x="175" y="430" text-anchor="middle" font-size="7.5" fill="#b45309">Asiento Resumido</text>
+    </g>
+    <g class="node coex" data-tip="Middleware Contable ISO8583 / Sockets: Protocolo de mensajería financiera estándar">
+      <rect id="n-iso" x="115" y="446" width="120" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="175" y="462" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Middleware Contable</text>
+      <text x="175" y="477" text-anchor="middle" font-size="7.5" fill="#b45309">ISO8583 / Sockets</text>
+    </g>
+
+    <!-- Capa de Servicios Legacy -->
+    <g class="node legacy" data-tip="Capa de Servicios del Legacy (Socket-Layer): Interfaz con sistemas heredados AS/400">
+      <rect id="n-legacy" x="18" y="524" width="492" height="40" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+      <text x="264" y="549" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">Capa de Servicios del Legacy (Socket-Layer)</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- BDT – REDES EXTERNAS -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <rect x="538" y="88" width="510" height="100" rx="8" fill="#fde68a" fill-opacity=".3" stroke="#fcd34d" stroke-width="1" stroke-dasharray="5,3"/>
+    <text x="546" y="102" font-size="7.5" fill="#b45309">Redes Externas</text>
+
+    <!-- Switch 7B P2P/P2C -->
+    <g class="node ext" data-tip="Switch 7B P2P/P2C: Red de pagos persona a persona y persona a comercio">
+      <rect id="n-sw7b" x="546" y="108" width="130" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="611" y="123" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Switch 7B</text>
+      <text x="611" y="137" text-anchor="middle" font-size="7.5" fill="#b45309">P2P / P2C</text>
+    </g>
+
+    <!-- BCv Débito Inmediato -->
+    <g class="node ext" data-tip="Banco Central de Venezuela – Débito Inmediato: Transferencias en tiempo real del BCV">
+      <rect id="n-bcv" x="700" y="108" width="165" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="782" y="123" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Banco Central de Venezuela</text>
+      <text x="782" y="137" text-anchor="middle" font-size="7.5" fill="#b45309">Débito Inmediato</text>
+    </g>
+
+    <!-- Credicard Red POS -->
+    <g class="node ext" data-tip="Credicard Red POS: Red nacional de puntos de venta Credicard">
+      <rect id="n-credicard" x="880" y="108" width="110" height="36" rx="7" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="935" y="123" text-anchor="middle" font-size="8.5" font-weight="600" fill="#92400e">Credicard</text>
+      <text x="935" y="137" text-anchor="middle" font-size="7.5" fill="#b45309">Red POS</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- BDT – SWITCH BANCARIO / POSTIL -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <rect x="538" y="196" width="510" height="90" rx="8" fill="#fde68a" fill-opacity=".3" stroke="#fcd34d" stroke-width="1" stroke-dasharray="5,3"/>
+    <text x="546" y="210" font-size="7.5" fill="#b45309">Switch Bancario</text>
+
+    <g class="node switch-bdt" data-tip="Postil – Switch del Banco: Switch central de BDT para enrutamiento de transacciones">
+      <rect id="n-postil" x="620" y="216" width="200" height="60" rx="9" fill="#fde68a" stroke="#d97706" stroke-width="2" filter="url(#shadow)"/>
+      <text x="720" y="241" text-anchor="middle" font-size="10" font-weight="700" fill="#78350f">Postil</text>
+      <text x="720" y="258" text-anchor="middle" font-size="8.5" fill="#92400e">Switch del Banco</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- BDT – CUSTOMER GOVERNANCE -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <rect x="538" y="300" width="510" height="160" rx="8" fill="#fef9c3" fill-opacity=".7" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="5,3"/>
+    <text x="546" y="314" font-size="7.5" fill="#b45309">Customer Governance</text>
+
+    <g class="node custgov" data-tip="Customer Bootstrap &amp; Data Hygiene: Proceso de normalización y limpieza de datos de clientes">
+      <rect id="n-bootstrap" x="560" y="320" width="460" height="44" rx="8" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="790" y="337" text-anchor="middle" font-size="9" font-weight="700" fill="#92400e">Customer Bootstrap &amp; Data Hygiene</text>
+      <text x="790" y="354" text-anchor="middle" font-size="8" fill="#b45309">Lookup · Limpieza · Normalización</text>
+    </g>
+
+    <g class="node custgov" data-tip="Base Temporal de Clientes – Migración Inicial: Repositorio transitorio durante la migración de datos">
+      <rect id="n-basetmp" x="560" y="374" width="460" height="76" rx="8" fill="#fff" stroke="#fcd34d" stroke-width="1.3" filter="url(#shadow)"/>
+      <text x="790" y="395" text-anchor="middle" font-size="9" font-weight="600" fill="#92400e">Base Temporal de Clientes</text>
+      <text x="790" y="412" text-anchor="middle" font-size="8.5" fill="#b45309">Migración Inicial</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- AS/400 -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <g class="node as400" data-tip="AS/400 con RPG y DB2: Sistema legado principal de BDT con toda la lógica de negocio existente">
+      <rect id="n-as400" x="538" y="584" width="400" height="70" rx="10" fill="url(#gAS400)" stroke="#22d3ee" stroke-width="2" filter="url(#shadow)"/>
+      <text x="738" y="625" text-anchor="middle" font-size="16" font-weight="800" fill="#22d3ee" letter-spacing="2">AS/400</text>
+    </g>
+    <!-- AS400 RPG DB2 labels -->
+    <g class="node as400-tags" data-tip="RPG: Lenguaje de programación nativo del AS/400 | DB2: Motor de base de datos del AS/400">
+      <rect x="952" y="584" width="86" height="70" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+      <text x="995" y="608" text-anchor="middle" font-size="9" font-weight="600" fill="#475569">AS400-</text>
+      <text x="995" y="624" text-anchor="middle" font-size="9" font-weight="600" fill="#475569">RPG</text>
+      <text x="995" y="640" text-anchor="middle" font-size="9" font-weight="600" fill="#475569">DB2</text>
+    </g>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- STATIC CONNECTOR LINES (structural) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+
+    <!-- Channels → Gateway (ALODIGA) -->
+    <line x1="70" y1="80" x2="160" y2="108" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="174" y1="80" x2="210" y2="108" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="281" y1="80" x2="255" y2="108" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="393" y1="80" x2="340" y2="108" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+    <!-- Gateway → Inner nodes -->
+    <line x1="255" y1="158" x2="76" y2="186" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="255" y1="158" x2="215" y2="186" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="255" y1="158" x2="450" y2="186" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="255" y1="158" x2="268" y2="228" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+    <!-- Core → Sub-Ledger & Customer Master -->
+    <line x1="106" y1="268" x2="106" y2="278" stroke="#60a5fa" stroke-width="1.2"/>
+    <line x1="411" y1="268" x2="411" y2="278" stroke="#60a5fa" stroke-width="1.2"/>
+
+    <!-- Core → Coexistencia -->
+    <line x1="175" y1="312" x2="175" y2="380" stroke="#60a5fa" stroke-width="1.2" stroke-dasharray="5,3"/>
+
+    <!-- Coex → Legacy -->
+    <line x1="175" y1="482" x2="175" y2="524" stroke="#94a3b8" stroke-width="1.2"/>
+
+    <!-- BDT Channels → Postil -->
+    <line x1="592" y1="80" x2="680" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="703" y1="80" x2="710" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="810" y1="80" x2="745" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="922" y1="80" x2="790" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+    <!-- Redes Externas → Postil -->
+    <line x1="611" y1="144" x2="680" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="782" y1="144" x2="745" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <line x1="935" y1="144" x2="790" y2="216" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+    <!-- Postil → Customer Bootstrap -->
+    <line x1="720" y1="276" x2="720" y2="320" stroke="#fcd34d" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+    <!-- Bootstrap → Base Temporal -->
+    <line x1="720" y1="364" x2="720" y2="374" stroke="#fcd34d" stroke-width="1.2"/>
+
+    <!-- Base Temporal → AS400 -->
+    <line x1="720" y1="450" x2="720" y2="584" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,3"/>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- CROSS CONNECTIONS (ALODIGA ↔ BDT) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+
+    <!-- Customer Master ↔ Customer Bootstrap (red line) -->
+    <line x1="499" y1="295" x2="560" y2="342" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="6,3"/>
+
+    <!-- Legacy → AS400 -->
+    <line x1="265" y1="564" x2="538" y2="619" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,3"/>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- ANIMATED FLOW PATHS -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+
+    <!-- === FLOW DIGITAL (blue) === -->
+    <!-- Channel Portal → Gateway -->
+    <path id="fp-d1" d="M70,80 Q120,95 160,108" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-blue)" class="flow-path flow-digital" opacity="0.9"/>
+    <!-- Post → Gateway -->
+    <path id="fp-d2" d="M174,80 Q200,95 210,108" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-blue)" class="flow-path flow-digital" opacity="0.9"/>
+    <!-- Gateway → Core -->
+    <path id="fp-d3" d="M255,158 Q255,195 268,228" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-blue)" class="flow-path flow-digital" opacity="0.9"/>
+    <!-- Core → AML -->
+    <path id="fp-d4" d="M400,248 Q440,240 450,220" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-blue)" class="flow-path flow-digital" opacity="0.8"/>
+    <!-- Core → Sub-Ledger -->
+    <path id="fp-d5" d="M268,268 Q180,275 106,278" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-blue)" class="flow-path flow-digital" opacity="0.8"/>
+
+    <!-- === FLOW BANKING (amber) === -->
+    <!-- BDT Channel Banca → Postil -->
+    <path id="fp-b1" d="M810,80 Q780,150 745,216" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-amber)" class="flow-path flow-banking" opacity="0.9"/>
+    <!-- POS BDT → Postil -->
+    <path id="fp-b2" d="M703,80 Q710,150 710,216" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-amber)" class="flow-path flow-banking" opacity="0.9"/>
+    <!-- Switch 7B → Postil -->
+    <path id="fp-b3" d="M611,144 Q640,185 680,216" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-amber)" class="flow-path flow-banking" opacity="0.9"/>
+    <!-- BCV → Postil -->
+    <path id="fp-b4" d="M782,144 Q760,180 745,216" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-amber)" class="flow-path flow-banking" opacity="0.8"/>
+    <!-- Postil → AS400 -->
+    <path id="fp-b5" d="M720,276 Q720,430 720,584" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-amber)" class="flow-path flow-banking" opacity="0.9"/>
+
+    <!-- === FLOW CUSTOMER SYNC (green) === -->
+    <!-- Customer Master → Bootstrap -->
+    <path id="fp-c1" d="M499,295 Q530,310 560,342" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-green)" class="flow-path flow-customer" opacity="0.9"/>
+    <!-- Bootstrap → Base Temporal -->
+    <path id="fp-c2" d="M720,364 Q720,370 720,374" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-green)" class="flow-path flow-customer" opacity="0.9"/>
+    <!-- Postil → Bootstrap -->
+    <path id="fp-c3" d="M720,276 Q720,300 720,320" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-green)" class="flow-path flow-customer" opacity="0.8"/>
+    <!-- Base → AS400 -->
+    <path id="fp-c4" d="M790,450 Q790,520 738,584" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-green)" class="flow-path flow-customer" opacity="0.8"/>
+
+    <!-- === FLOW LEGACY / CONTABLE (red) === -->
+    <!-- Core → Coexistencia Contable -->
+    <path id="fp-l1" d="M175,268 Q175,330 175,400" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-red)" class="flow-path flow-legacy" opacity="0.9"/>
+    <!-- Batch → ISO -->
+    <path id="fp-l2" d="M175,436 Q175,441 175,446" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow-red)" class="flow-path flow-legacy" opacity="0.9"/>
+    <!-- ISO → Legacy Layer -->
+    <path id="fp-l3" d="M175,482 Q175,505 175,524" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-red)" class="flow-path flow-legacy" opacity="0.9"/>
+    <!-- Legacy → AS400 -->
+    <path id="fp-l4" d="M265,544 Q400,580 538,619" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow-red)" class="flow-path flow-legacy" opacity="0.9"/>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- ANIMATED PARTICLES (dots that travel on paths) -->
+    <!-- These are circles that animate along the paths above       -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+
+    <!-- Blue particles (digital flow) -->
+    <circle r="5" fill="#3b82f6" filter="url(#glow-blue)" class="particle particle-digital">
+      <animateMotion dur="2.4s" repeatCount="indefinite" begin="0s">
+        <mpath href="#fp-d1"/>
+      </animateMotion>
+    </circle>
+    <circle r="5" fill="#3b82f6" filter="url(#glow-blue)" class="particle particle-digital">
+      <animateMotion dur="2.4s" repeatCount="indefinite" begin="0.4s">
+        <mpath href="#fp-d2"/>
+      </animateMotion>
+    </circle>
+    <circle r="6" fill="#1d4ed8" filter="url(#glow-blue)" class="particle particle-digital">
+      <animateMotion dur="2.0s" repeatCount="indefinite" begin="0.8s">
+        <mpath href="#fp-d3"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#60a5fa" filter="url(#glow-blue)" class="particle particle-digital">
+      <animateMotion dur="1.8s" repeatCount="indefinite" begin="0.2s">
+        <mpath href="#fp-d4"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#60a5fa" filter="url(#glow-blue)" class="particle particle-digital">
+      <animateMotion dur="2.2s" repeatCount="indefinite" begin="1.0s">
+        <mpath href="#fp-d5"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Amber particles (banking flow) -->
+    <circle r="5" fill="#f59e0b" class="particle particle-banking">
+      <animateMotion dur="2.6s" repeatCount="indefinite" begin="0s">
+        <mpath href="#fp-b1"/>
+      </animateMotion>
+    </circle>
+    <circle r="5" fill="#f59e0b" class="particle particle-banking">
+      <animateMotion dur="2.6s" repeatCount="indefinite" begin="0.6s">
+        <mpath href="#fp-b2"/>
+      </animateMotion>
+    </circle>
+    <circle r="5" fill="#fbbf24" class="particle particle-banking">
+      <animateMotion dur="2.2s" repeatCount="indefinite" begin="0.3s">
+        <mpath href="#fp-b3"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#d97706" class="particle particle-banking">
+      <animateMotion dur="2.4s" repeatCount="indefinite" begin="1.0s">
+        <mpath href="#fp-b4"/>
+      </animateMotion>
+    </circle>
+    <circle r="6" fill="#f59e0b" class="particle particle-banking">
+      <animateMotion dur="3.2s" repeatCount="indefinite" begin="0.5s">
+        <mpath href="#fp-b5"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Green particles (customer sync) -->
+    <circle r="5" fill="#10b981" class="particle particle-customer">
+      <animateMotion dur="2.0s" repeatCount="indefinite" begin="0s">
+        <mpath href="#fp-c1"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#34d399" class="particle particle-customer">
+      <animateMotion dur="1.5s" repeatCount="indefinite" begin="0.4s">
+        <mpath href="#fp-c2"/>
+      </animateMotion>
+    </circle>
+    <circle r="5" fill="#059669" class="particle particle-customer">
+      <animateMotion dur="2.2s" repeatCount="indefinite" begin="0.8s">
+        <mpath href="#fp-c3"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#10b981" class="particle particle-customer">
+      <animateMotion dur="3.0s" repeatCount="indefinite" begin="1.2s">
+        <mpath href="#fp-c4"/>
+      </animateMotion>
+    </circle>
+
+    <!-- Red particles (legacy/contable) -->
+    <circle r="5" fill="#ef4444" class="particle particle-legacy">
+      <animateMotion dur="2.8s" repeatCount="indefinite" begin="0s">
+        <mpath href="#fp-l1"/>
+      </animateMotion>
+    </circle>
+    <circle r="4" fill="#f87171" class="particle particle-legacy">
+      <animateMotion dur="1.0s" repeatCount="indefinite" begin="0.3s">
+        <mpath href="#fp-l2"/>
+      </animateMotion>
+    </circle>
+    <circle r="5" fill="#dc2626" class="particle particle-legacy">
+      <animateMotion dur="2.0s" repeatCount="indefinite" begin="0.6s">
+        <mpath href="#fp-l3"/>
+      </animateMotion>
+    </circle>
+    <circle r="6" fill="#ef4444" class="particle particle-legacy">
+      <animateMotion dur="2.5s" repeatCount="indefinite" begin="1.0s">
+        <mpath href="#fp-l4"/>
+      </animateMotion>
+    </circle>
+
+  </svg>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+  // ─── State ───────────────────────────────────────────────
+  let activeFlow = 'all';
+  let paused = false;
+
+  // ─── Tooltip ─────────────────────────────────────────────
+  const tooltip = document.getElementById('tooltip');
+  document.querySelectorAll('[data-tip]').forEach(el => {
+    el.style.cursor = 'pointer';
+    el.addEventListener('mouseenter', e => {
+      tooltip.textContent = el.dataset.tip;
+      tooltip.style.opacity = '1';
+    });
+    el.addEventListener('mousemove', e => {
+      tooltip.style.left = (e.clientX + 14) + 'px';
+      tooltip.style.top  = (e.clientY - 10) + 'px';
+    });
+    el.addEventListener('mouseleave', () => { tooltip.style.opacity = '0'; });
+
+    // Hover highlight
+    const rects = el.querySelectorAll('rect');
+    el.addEventListener('mouseenter', () => rects.forEach(r => r.style.filter = 'brightness(0.9)'));
+    el.addEventListener('mouseleave', () => rects.forEach(r => r.style.filter = ''));
+  });
+
+  // ─── Flow visibility ──────────────────────────────────────
+  function setFlow(flow) {
+    activeFlow = flow;
+    ['all','digital','banking','customer','legacy'].forEach(f => {
+      document.getElementById('btn-' + f)?.classList.toggle('active', f === flow);
+    });
+    applyVisibility();
+  }
+
+  function applyVisibility() {
+    const groups = {
+      digital:  document.querySelectorAll('.particle-digital, .flow-digital'),
+      banking:  document.querySelectorAll('.particle-banking, .flow-banking'),
+      customer: document.querySelectorAll('.particle-customer, .flow-customer'),
+      legacy:   document.querySelectorAll('.particle-legacy, .flow-legacy'),
+    };
+    Object.entries(groups).forEach(([key, els]) => {
+      const visible = activeFlow === 'all' || activeFlow === key;
+      els.forEach(el => {
+        el.style.display = visible ? '' : 'none';
+      });
+    });
+  }
+
+  // ─── Pause / Resume ───────────────────────────────────────
+  function togglePause() {
+    paused = !paused;
+    const svg = document.getElementById('diagram');
+    const btn = document.getElementById('btn-pause');
+    // Toggle animation play state via CSS
+    svg.style.animationPlayState = paused ? 'paused' : 'running';
+    document.querySelectorAll('animateMotion').forEach(am => {
+      if (paused) {
+        am.setAttribute('keyPoints', am.getAttribute('keyPoints') || '');
+        am.getCurrentNode?.();
+        try { svg.pauseAnimations(); } catch(e) {}
+      } else {
+        try { svg.unpauseAnimations(); } catch(e) {}
+      }
+    });
+    btn.textContent = paused ? '▶ Reanudar' : '⏸ Pausar';
+    btn.classList.toggle('active', paused);
+  }
+
+  // ─── Node pulse animation (CSS keyframes injected) ────────
+  const style = document.createElement('style');
+  style.textContent = `
+    @keyframes nodePulse {
+      0%, 100% { filter: drop-shadow(0 0 3px rgba(99,102,241,.3)); }
+      50%       { filter: drop-shadow(0 0 10px rgba(99,102,241,.8)); }
+    }
+    .node.gateway rect, .node.core rect, .node.as400 rect, .node.switch-bdt rect {
+      animation: nodePulse 2.5s ease-in-out infinite;
+    }
+    .node.gateway rect { animation-delay: 0s; }
+    .node.core rect    { animation-delay: .8s; }
+    .node.as400 rect   { animation-delay: 1.6s; }
+    .node.switch-bdt rect { animation-delay: .4s; }
+
+    @keyframes channelPing {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .6; }
+    }
+    .channel rect, .channel-bdt rect { animation: channelPing 1.8s ease-in-out infinite; }
+  `;
+  document.head.appendChild(style);
+
+  // Initial state
+  applyVisibility();
+</script>
+</body>
+</html>
